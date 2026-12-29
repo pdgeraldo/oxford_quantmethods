@@ -1,0 +1,472 @@
+---
+title: "Causal Inference Cheatsheet"
+author: "Pablo Geraldo Bastías"
+format:
+  pdf:
+    pdf-engine: xelatex
+    documentclass: article
+    papersize: a4
+    fontsize: 10pt
+    geometry:
+      - top=1.6cm
+      - bottom=1.8cm
+      - left=1.8cm
+      - right=1.8cm
+    number-sections: false
+    toc: false
+    colorlinks: true
+    linkcolor: oxblue
+    urlcolor: oxteal
+    include-in-header: preamble.tex
+filters:
+  - boxes.lua
+---
+
+```{=latex}
+\thispagestyle{plain}
+\begin{center}
+\small\color{oxgrey}
+Boxes: \textcolor{oxblue}{\textbf{blue}} definitions,
+\textcolor{oxteal}{\textbf{teal}} key results, \textcolor{oxplum}{\textbf{plum}} common mistakes,
+\textcolor{oxgrey}{\textbf{grey}} optional (appendix) extras.
+\end{center}
+```
+
+# Lecture 1 · Potential Outcomes and Experiments
+
+## The big picture: four separate questions
+
+| **Estimand** | **Identifying assumptions** | **Estimator** | **Estimate** |
+|:--|:--|:--|:--|
+| *What* do we want to know? A causal quantity, defined outside any statistical model | *What must be true* for the estimand to equal something we can observe? | *How* do we turn data into an answer? (formula, algorithm, regression) | The number we actually get from our data |
+
+```{=latex}
+\vspace{-0.6em}\hfill{\footnotesize\color{oxgrey}Lundberg, Johnson and Stewart (2021)}
+```
+
+## Seeing vs doing: the ladder of causation
+
+| Rung | Quantity | Question | Example |
+|:--|:--|:----|:----|
+| 1. Association (*seeing*) | $P(Y\mid X)$ | What do I expect about $Y$ if I *observe* $X$? | Average income of graduates in a field |
+| 2. Intervention (*doing*) | $P(Y\mid do(x))$ | What would happen to $Y$ if I *set* $X=x$? | How would incomes change if college were expanded? |
+| 3. Counterfactual (*imagining*) | $P(Y_x\mid x', y')$ | What *would have happened* if $X$ had been different? | Would my parents earn more had they gone to college? |
+
+Observational data show us rung 1. Causal questions live on rungs 2–3. In the "program selectivity" simulation, a regression of $Y$ on $X$ gets even the **sign** wrong because a common cause drives both. Randomising $X$, or adjusting for the common cause, recovers the true effect, while *selecting* the sample on a variable affected by both $X$ and $Y$ creates a spurious association (a preview of colliders, Lecture 2).
+
+::: {.warnbox title="The First Commandment of Causal Inference"}
+Methods are not causal; **assumptions** are. Never say "my estimate is causal because I used matching / IPW / IV / RDD / ML". Put your effort into arguing that the assumptions are credible.
+:::
+
+## Potential outcomes (Neyman–Rubin)
+
+::: {.defbox title="Notation"}
+- $D$: treatment (here binary, $D\in\{0,1\}$). $Y$: outcome *as observed*.
+- $Y_d$ (also written $Y(d)$ or $Y^d$): the value $Y$ *would take if we set* $D=d$. So $Y_1$ is the outcome under treatment and $Y_0$ the outcome under control.
+- **Consistency / SUTVA**: if $D_i=d$ then $Y_i = Y_{di}$. This implies the **switching equation** $Y_i = D_iY_{1i} + (1-D_i)Y_{0i}$. It rules out *interference* (my outcome does not depend on your treatment) and *hidden versions* of the treatment.
+:::
+
+**Fundamental problem of causal inference** (Holland 1986): for each unit we observe **at most one** potential outcome. Causal inference is a *missing data problem*.
+
+## Causal estimands
+
+| Estimand | Definition | In words |
+|:--|:--|:----|
+| ITE | $\tau_i = Y_{1i} - Y_{0i}$ | Effect for one unit; never observable |
+| ATE | $E[Y_1 - Y_0]$ | Average effect in the whole population |
+| ATT | $E[Y_1 - Y_0 \mid D=1]$ | Average effect among those who were treated |
+| ATC | $E[Y_1 - Y_0 \mid D=0]$ | Average effect among those who were not treated |
+| CATE | $E[Y_1 - Y_0 \mid X=x]$ | Average effect in the subgroup with $X=x$ |
+
+With $\pi = P(D=1)$: $\;\text{ATE} = \pi\,\text{ATT} + (1-\pi)\,\text{ATC}$. Always state *effect of what, on what, among whom*.
+
+## Why naive comparisons mislead
+
+The observed **difference in means** decomposes as:
+$$
+\underbrace{E[Y\mid D=1]-E[Y\mid D=0]}_{\text{difference in means}}
+= \underbrace{\text{ATE}}_{\text{what we want}}
++ \underbrace{\big(E[Y_0\mid D=1]-E[Y_0\mid D=0]\big)}_{\text{baseline (selection) bias}}
++ \underbrace{(1-\pi)(\text{ATT}-\text{ATC})}_{\text{differential effect bias}}
+$$
+
+- **Baseline bias**: the groups would differ *even without treatment*.
+- **Differential effect bias**: the groups would *respond differently* to treatment.
+
+::: {.keybox title="Identification under randomisation"}
+We need **ignorability**: $(Y_1, Y_0) \indep D$, i.e. who gets treated has nothing to do with their potential outcomes.
+**Random assignment guarantees this by design**, so both bias terms are zero and $E[\text{difference in means}] = \text{ATE}$.
+In observational data this independence is an *extra-statistical assumption* ("no causes in, no causes out").
+:::
+
+## Validity
+
+- **Random assignment $\neq$ random sampling.** Random *assignment* gives **internal validity**: among the people in our study, systematic bias is ruled out. It does not give **external validity**: whether the result applies to people *outside* the study needs further assumptions (or random *sampling*).
+- Even when an experiment is unfeasible, the **hypothetical experiment** you would run is a useful benchmark for clarifying what a causal claim means and judging whether it is valid.
+
+::: {.morebox title="Going further (appendix slides)"}
+Statistics/ML vs causal inference · history of the Neyman–Rubin model · **experiments in practice**: how to randomise (individual, cluster, matched pairs, blocks), "estimate as you randomise" (difference in means = bivariate regression), covariate balance checks (a chance imbalance is not bias), and threats such as **noncompliance** (see Lecture 4) and attrition.
+:::
+
+\newpage
+
+# Lecture 2 · Omitted Variables and the Structural Causal Model
+
+## Omitted variable bias (OVB)
+
+Suppose the true model is $Y_i = \alpha + \beta X_i + \gamma W_i + \varepsilon_i$, but we omit $W$ and run $Y_i = \zeta + \tilde\beta X_i + u_i$.
+
+::: {.keybox title="The OVB formula"}
+$$
+\tilde\beta \;=\; \beta \;+\; \underbrace{\gamma}_{\text{impact of } W \text{ on } Y}\;\times\;\underbrace{\delta}_{\text{imbalance of } W \text{ across } X},
+\qquad \delta = \frac{\text{Cov}(X,W)}{\text{Var}(X)}
+$$
+Omitting $W$ biases $\tilde\beta$ **only if both** $\gamma\neq 0$ **and** $\delta \neq 0$, i.e. $W$ affects the outcome *and* is related to the treatment.
+:::
+
+| Omitted $W$ affects… | Consequence |
+|:--|:----|
+| only $Y$ | No bias; less precision |
+| only $X$ | No bias (adding it can even *amplify* other biases) |
+| both $X$ and $Y$ | **Bias**: the danger zone |
+
+- OVB is a **causal** concept. For pure prediction or description, omission is not "bias".
+- Bias is always **relative to a target quantity**: define your treatment precisely, then ask which factors affect *both* the outcome and who gets treated.
+- *Wrong fix*: "control for everything you have". *Better*: break the $W \to X$ link **by design**, with an RCT or a quasi-experiment where treatment is as good as random.
+
+## Why graphical models?
+
+Potential outcomes tell us *what* assumption we need, e.g. $(Y_1,Y_0) \indep D \mid X$. But that is a statement about **counterfactual** variables we never fully observe, so how do we judge whether it is plausible? DAGs make our model of how the world works **explicit**, and give a graphical test that is equivalent to unconfoundedness: the **back-door criterion**.
+
+::: {.defbox title="Directed Acyclic Graphs (DAGs)"}
+**Nodes** (variables) joined by **edges** (arrows). **D**irected: arrows point *from* one variable *to* another. **A**cyclic: following the arrows you can never return to where you started.
+A DAG is **causal** if no pair of nodes shares a common cause that is left out of the graph (observed or not).
+A **missing arrow** is the strongest claim in a DAG: it says there is *no* direct effect.
+:::
+
+## The three building blocks
+
+```{=latex}
+\begin{center}
+\renewcommand{\arraystretch}{1.6}
+\begin{tabular}{@{}l c p{4.0cm} p{4.4cm}@{}}
+\toprule
+& \textbf{Structure} & \textbf{Unconditionally} & \textbf{Conditioning on the middle node}\\
+\midrule
+\textbf{Chain} (mediator) &
+\begin{tikzpicture}[dag]
+\node (x) {$X$}; \node[right=of x] (m) {$M$}; \node[right=of m] (y) {$Y$};
+\draw (x)--(m); \draw (m)--(y);
+\end{tikzpicture}
+& \textcolor{oxteal}{\textbf{open}}: $X$ and $Y$ associated & \textcolor{oxplum}{\textbf{blocked}}: $X \indep Y \mid M$\\
+\textbf{Fork} (confounder) &
+\begin{tikzpicture}[dag]
+\node (x) {$X$}; \node[right=of x] (w) {$W$}; \node[right=of w] (y) {$Y$};
+\draw (w)--(x); \draw (w)--(y);
+\end{tikzpicture}
+& \textcolor{oxteal}{\textbf{open}}: $X$ and $Y$ associated & \textcolor{oxplum}{\textbf{blocked}}: $X \indep Y \mid W$\\
+\textbf{Collider} &
+\begin{tikzpicture}[dag]
+\node (x) {$X$}; \node[right=of x] (c) {$C$}; \node[right=of c] (y) {$Y$};
+\draw (x)--(c); \draw (y)--(c);
+\end{tikzpicture}
+& \textcolor{oxplum}{\textbf{blocked}}: $X \indep Y$ & \textcolor{oxteal}{\textbf{opened}}: $X$ and $Y$ become associated\\
+\bottomrule
+\end{tabular}
+\end{center}
+```
+
+::: {.defbox title="d-separation"}
+A path between $X$ and $Y$ is **blocked** by a set $Z$ if it contains (a) a chain or fork whose middle node is **in** $Z$, or (b) a collider that is **not** in $Z$ and has no descendant in $Z$.
+If *every* path is blocked, $X$ and $Y$ are **d-separated** given $Z$, and hence independent given $Z$. Under **faithfulness**, d-connected variables are associated in the data.
+:::
+
+Bias is a property of **paths**, not of individual variables. The same variable can block one path and open another.
+
+## From graphs to identification
+
+- **Identification** means finding an *observational* quantity that equals the *interventional* (causal) one we want. It is only possible **given a model**.
+- A **back-door path** from $D$ to $Y$ starts with an arrow *into* $D$ (e.g. $D \leftarrow W \rightarrow Y$). These paths carry non-causal association. A set of covariates is a valid adjustment set if it **blocks every back-door path** and contains **no descendant** of $D$. Then $(Y_1, Y_0) \indep D \mid X$ holds, which is exactly what Lecture 3 needs.
+
+## Key takeaways
+
+- Identification is always **relative to a model**. Confounding is a property of **paths**, and it is **relative to the pair** $(X, Y)$, not to $X$ alone.
+- You do **not** need to adjust for all parents of the treatment to block every back-door path.
+- Adding more controls does **not** monotonically reduce bias (colliders, mediators).
+- If a confounder is unobserved (e.g. $D \leftarrow U \rightarrow Y$), back-door adjustment fails and we need other strategies (instruments, Lecture 4; diff-in-diff, Lecture 5).
+- "Causality is in the model" (Heckman): DAGs don't remove assumptions; they make them **transparent**. Some designs (e.g. IV) need extra, parametric assumptions on top of the DAG.
+
+::: {.morebox title="Going further (appendix slides)"}
+**Structural equations**: each variable is a function of its direct causes plus an independent error, e.g. $X = f_x(W, U_x)$, $Y = f_y(W, X, U_y)$; a DAG draws one arrow per argument. **The do-operator**: $do(x)$ is *graph surgery* (delete all arrows into $X$, fix $X=x$). **Back-door criterion** (Pearl): if $W$ contains no descendant of $X$ and blocks every path between $X$ and $Y$ with an arrow into $X$, then
+$P(Y\mid do(x)) = \sum_w P(Y\mid X=x, W=w)\,P(W=w)$ (the adjustment formula).
+
+```{=latex}
+\vspace{2pt}
+\begin{minipage}[c]{0.30\linewidth}
+\centering
+\begin{tikzpicture}[dag, node distance=0.75cm and 1.0cm]
+\node (w) {$W$};
+\node[above left=of w] (z1) {$Z_1$};
+\node[above right=of w] (z2) {$Z_2$};
+\node[below left=of w] (x) {$X$};
+\node[below right=of w] (y) {$Y$};
+\draw (z1)--(w); \draw (z2)--(w);
+\draw (z1)--(x); \draw (z2)--(y);
+\draw (w)--(x); \draw (w)--(y);
+\draw (x)--(y);
+\end{tikzpicture}
+\end{minipage}%
+\begin{minipage}[c]{0.68\linewidth}
+\textbf{Practice.} Which sets identify the effect of $X$ on $Y$?\\[0.2em]
+\textcolor{oxplum}{$\boldsymbol{\{W\}}$: no.} It blocks $X\leftarrow W\rightarrow Y$, but $W$ is a collider on $X\leftarrow Z_1\rightarrow W\leftarrow Z_2\rightarrow Y$, so conditioning on it \emph{opens} that path.\\[0.2em]
+\textcolor{oxteal}{$\boldsymbol{\{W, Z_1\}}$ or $\boldsymbol{\{W, Z_2\}}$: yes.} Both block every back-door path.
+\end{minipage}
+```
+:::
+
+\newpage
+
+# Lecture 3 · Blocking Back-door Paths (Selection on Observables)
+
+## Observational studies
+
+In an **observational study** the researcher does not control treatment assignment. We try to *approximate* an experiment, but now exchangeability rests on **untestable assumptions** instead of design. A credible study asks: Is assignment well understood? Why do similar units receive different treatments? Are variables measured well and in the right **time order**? Is there **balance** on observables? How much would unobserved confounding change the result?
+
+## Setting and assumptions
+
+We observe units $i=1,\dots,n$, a binary treatment $D_i$, outcome $Y_i$, and **pre-treatment** covariates $X_i$ that form a valid adjustment set (they satisfy the back-door criterion). Never adjust for variables *affected by* treatment (mediators, colliders).
+
+| Assumption | Formal statement | Read it as |
+|:--|:--|:----|
+| Consistency / SUTVA | $D_i = d \Rightarrow Y_i = Y_{di}$ | Well-defined treatment, no interference |
+| **Unconfoundedness** (conditional ignorability, exchangeability) | $(Y_1, Y_0) \indep D \mid X$ | Among units with the same $X$, treatment is as good as random |
+| **Positivity** (overlap) | $0 < P(D=1\mid X=x) < 1$ | Every type of unit could have been treated *or* untreated |
+
+::: {.keybox title="Identification: within strata of X, we have an experiment"}
+$$
+\tau(x) = E[Y\mid D=1, X=x] - E[Y\mid D=0, X=x],\qquad
+\text{ATE} = \sum_x \tau(x)\,P(X=x),\qquad
+\text{ATT} = \sum_x \tau(x)\,P(X=x\mid D=1)
+$$
+In words: take the effect within each stratum, $\tau(x)$, weight it by the share of that stratum in the population, $p(x)$, and add up. This is the back-door adjustment formula, written in potential-outcome language.
+:::
+
+## Estimators: different routes to the same estimand
+
+| Estimator | Idea | What it models |
+|:--|:----|:--|
+| **Subclassification** | Estimate the effect within each stratum of $X$, then average by stratum shares | Nothing; breaks down with many covariates |
+| **Matching** | For each treated unit, borrow $Y_0$ from the control(s) with the most similar $X$ (ATT): $\frac{1}{N_t}\sum_{D_i=1}(Y_i - Y_{j(i)})$ | Nothing (a distance); suffers the *curse of dimensionality* |
+| **Weighting (IPW)** | Reweight units so that $X$ has the same distribution in both groups, then compare means | Treatment: $e(X)$ |
+| **Regression coefficient** | Read $\beta_1$ from $E[Y\mid D, X] = \beta_0 + \beta_1 D + \gamma^\top X$ | Outcome; assumes linearity *and* a constant effect |
+| **Regression imputation** (g-computation) | Fit outcome models, *predict* $Y_1$ and $Y_0$ for everyone, average the difference (bootstrap SEs) | Outcome; can be flexible or ML |
+| **Calibration weights** | Skip the propensity model: search directly for weights that balance (moments of) $X$ in the sample | Balance itself; watch weight variability and negative weights |
+| **Doubly robust** | Combine a treatment model and an outcome model | Both |
+
+## Propensity scores and weights
+
+::: {.defbox title="Propensity score"}
+$e(X) = P(D=1\mid X)$. If $(Y_1, Y_0) \indep D \mid X$, then also $(Y_1, Y_0) \indep D \mid e(X)$: the propensity score is a **balancing score** (in expectation).
+:::
+
+| Target | Weight for treated ($D=1$) | Weight for controls ($D=0$) |
+|:--|:--:|:--:|
+| ATE | $\dfrac{1}{e(X)}$ | $\dfrac{1}{1-e(X)}$ |
+| ATT | $1$ | $\dfrac{e(X)}{1-e(X)}$ |
+
+Propensity scores near 0 or 1 produce **extreme weights**, a symptom of poor overlap (positivity problems).
+
+## Design before analysis
+
+- Subclassification, matching and weighting let you check **covariate balance** between treated and controls **without looking at the outcome**. This is what Rubin meant by "design trumps analysis".
+- Don't over-rely on balance checks, and use good practice (e.g. equivalence tests). Residual imbalance? Also model the outcome.
+
+::: {.warnbox title="No free lunch"}
+Matching, propensity scores, regression and doubly robust methods are **estimators, not identification strategies**. Every one of them relies on the *same* assumption: no unmeasured confounding (plus positivity). If that is not credible, no amount of modelling will fix it, and good balance on observables says nothing about **unobserved** confounders.
+:::
+
+::: {.morebox title="Going further (appendix slides)"}
+**Proof** of the identification result (unconfoundedness lets us swap $E[Y_1\mid x]$ for $E[Y\mid x, D=1]$). **Balance metrics**: the absolute standardised mean difference, $\text{ASMD} = |\bar x_{t} - \bar x_{c}| \,/\, \sqrt{(s_t^2 + s_c^2)/2}$, and its *targeted* version (Chattopadhyay, Hase and Zubizarreta 2020). **Augmented IPW**: consistent if *either* the treatment or the outcome model is correct. **Machine learning** for causal estimation (TMLE, double ML).
+:::
+
+\newpage
+
+# Lecture 4 · As-if Random Assignment (Instrumental Variables)
+
+## The idea
+
+When we can neither randomise $D$ nor assume unconfoundedness, we may find an **instrument** $Z$: an (as-if) random variable that *encourages* treatment. Example: random **reminders** ($Z$) to attend a lecture ($D$), to study its effect on productivity ($Y$).
+
+```{=latex}
+\begin{minipage}[c]{0.30\textwidth}
+\centering
+\begin{tikzpicture}[dag, node distance=0.9cm and 1.5cm]
+\node (z) {$Z$};
+\node[right=of z] (d) {$D$};
+\node[right=of d] (y) {$Y$};
+\node[draw, dashed, circle, inner sep=1pt] (u) at ($(d)!0.5!(y)+(0,1.3)$) {$U$};
+\draw (z)--(d); \draw (d)--(y);
+\draw[dashed] (u)--(d); \draw[dashed] (u)--(y);
+\end{tikzpicture}
+\end{minipage}%
+\begin{minipage}[c]{0.68\textwidth}
+$U$ is an unobserved confounder, so back-door adjustment for $D \to Y$ fails.
+\begin{itemize}
+\item \textbf{Intent-to-treat (ITT)}: effect of $Z$ on $Y$, i.e. $E[Y\mid Z=1]-E[Y\mid Z=0]$. Identified because $Z$ is random.
+\item \textbf{First stage}: effect of $Z$ on $D$, i.e. $E[D\mid Z=1]-E[D\mid Z=0]$.
+\item The ITT is a \emph{diluted} effect: only people whose treatment changed because of $Z$ contribute to it.
+\end{itemize}
+\end{minipage}
+```
+
+## Compliance types (latent: we never know who is who)
+
+| Type | $D$ if $Z=0$ | $D$ if $Z=1$ | Reminder example |
+|:--|:--:|:--:|:----|
+| Never-takers | 0 | 0 | Won't come regardless |
+| **Compliers** | 0 | 1 | Come *only* if reminded |
+| Always-takers | 1 | 1 | Come regardless |
+| Defiers | 1 | 0 | Stay away *because* reminded (assumed away) |
+
+## Assumptions (modern, heterogeneous-effects IV)
+
+| Assumption | Formal statement | Meaning | Testable? |
+|:--|:--|:----|:--|
+| **Relevance** | $E[D_{z=1} - D_{z=0}] \neq 0$ | $Z$ actually shifts treatment | Yes (first stage) |
+| **Unconfounded instrument** | $(Y_{d,z}, D_z) \indep Z$ | $Z$ is as good as random | No (argue from design) |
+| **Exclusion restriction** | $Y_{d,z} = Y_{d}$ for all $z$ | $Z$ affects $Y$ *only through* $D$ | No |
+| **Monotonicity** | $D_{z=1} \geq D_{z=0}$ for all $i$ | No defiers: $Z$ pushes everyone the same way | No (not directly) |
+| SUTVA (+ positivity if conditioning on $X$) | | Well-defined treatment, no interference | No |
+
+From the DAG alone, the effect is **not** point-identified (only bounds). The extra assumption of monotonicity, or a constant effect, is what buys identification.
+
+## The estimand and estimators
+
+::: {.keybox title="Local Average Treatment Effect (LATE)"}
+$$
+\text{LATE} = E[Y_1 - Y_0 \mid \text{complier}]
+= \frac{\text{ITT}}{\text{first stage}}
+= \frac{E[Y\mid Z=1]-E[Y\mid Z=0]}{E[D\mid Z=1]-E[D\mid Z=0]}
+\qquad \text{(Wald estimator)}
+$$
+Because $\text{ITT} = \text{LATE}\times P(\text{complier})$, dividing by the first stage "undoes" the dilution.
+:::
+
+- **2SLS**: (1) regress $D$ on $Z$; (2) regress $Y$ on the fitted $\hat D$. With a binary $Z$ and no covariates it equals the Wald ratio.
+- **LATE $\neq$ ATE.** It is the effect for **compliers only**, a subpopulation defined by the instrument that we cannot identify individually. A different instrument can give a different LATE.
+- **Classical IV** gets an ATE by assuming a **constant effect** for everyone: a much stronger assumption.
+
+## Why IV is fragile (Felton and Stewart 2024; Lal et al. 2024)
+
+- **Weak instruments amplify everything.** If $Z$ also affects $Y$ directly by a small amount $\kappa$ (exclusion violated), the Wald ratio becomes $\text{LATE} + \kappa / \text{first stage}$. A small first stage turns a small violation into a large bias.
+- **Identification bias**: unobserved $Z$–$Y$ confounding or exclusion violations. Response: **sensitivity / bias analysis**, usually on the reduced form (ITT).
+- **Estimation bias**: 2SLS is biased **towards OLS** in finite samples, badly so with weak instruments. Response: **report the first-stage F-statistic properly** (with robust/clustered errors). Many published studies do not.
+
+::: {.warnbox title="Remember"}
+An instrument is only as good as the **argument** for its independence and exclusion. Ask: *Why is $Z$ as-if random? Could $Z$ affect $Y$ any other way? Who are the compliers, and do we care about them?*
+:::
+
+::: {.morebox title="Going further (appendix slides)"}
+**Classical IV** assumes a **constant (homogeneous) effect**, so the IV estimate is the ATE rather than a LATE. Common instrument types in political science include weather, geography, lotteries and policy discontinuities. Known problems: weak first stages, unreliable inference, and comparisons with OLS that are hard to interpret.
+:::
+
+\newpage
+
+# Lecture 5 · Difference-in-Differences
+
+## The setting and the target
+
+We observe two **groups** (treated $D=1$, control $D=0$) in two **periods** (*pre*, before anyone is treated; *post*, after the treated group is exposed). Repeated observations over time let us adjust for **baseline differences between groups** and for **common time trends**. This is often described as accounting for *time-invariant unobserved confounding*. Example: Card and Krueger (1994) compared fast-food employment in New Jersey (minimum wage raised) and Pennsylvania (not raised), before and after the increase.
+
+::: {.defbox title="Estimand: the ATT in the post period"}
+$$
+\text{ATT} = E[Y_{1,post}\mid D=1] - E[\textcolor{oxplum}{Y_{0,post}\mid D=1}]
+$$
+By consistency the first term is observed. The second, what would have happened to the treated group *without* treatment, is **missing**.
+:::
+
+## Filling in the missing cell
+
+```{=latex}
+\begin{minipage}[c]{0.47\textwidth}
+\centering
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+& $D=0$ (control) & $D=1$ (treated)\\
+\midrule
+\textit{pre} & $Y_{0,pre}\mid D=0$ & $Y_{0,pre}\mid D=1$\\
+\textit{post} & $Y_{0,post}\mid D=0$ & $\textcolor{oxteal}{Y_{1,post}\mid D=1}$\\
+\bottomrule
+\end{tabular}
+
+\vspace{6pt}
+{\small Every cell we observe except the teal one is an outcome \emph{under control}.}
+\end{minipage}%
+\hfill
+\begin{minipage}[c]{0.49\textwidth}
+\centering
+\begin{tikzpicture}[x=3.6cm, y=0.95cm, every node/.style={font=\small}]
+\draw[->, oxgrey] (0,0) -- (1.25,0) node[right] {time};
+\draw[->, oxgrey] (0,0) -- (0,3.9) node[above] {$E[Y]$};
+\foreach \x/\l in {0.15/pre, 1.0/post} {\draw[oxgrey] (\x,0.05) -- (\x,-0.05) node[below] {\textit{\l}};}
+\draw[thick, oxblue] (0.15,0.8) -- (1.0,1.6) node[right] {control};
+\draw[thick, oxteal] (0.15,1.8) -- (1.0,3.5) node[above right=-1pt] {treated};
+\draw[thick, dashed, oxplum] (0.15,1.8) -- (1.0,2.6);
+\node[oxplum, below right=-1pt, align=left, font=\footnotesize] at (1.0,2.6) {counterfactual\\[-2pt]$E[Y_{0,post}\mid D=1]$};
+\draw[decorate, decoration={brace, amplitude=4pt}, thick] (1.03,3.48) -- (1.03,2.62) node[midway, right=4pt, font=\footnotesize\bfseries] {ATT};
+\foreach \p in {(0.15,0.8),(1.0,1.6),(0.15,1.8),(1.0,3.5)} {\fill \p circle (1.5pt);}
+\end{tikzpicture}
+\end{minipage}
+```
+
+| Candidate for $E[Y_{0,post}\mid D=1]$ | Comparison | Biased by… |
+|:--|:--|:--|
+| Controls, *post*: $E[Y\mid D=0, post]$ | Cross-section: treated vs control after | Baseline **group differences** |
+| Treated, *pre*: $E[Y\mid D=1, pre]$ | Before–after for the treated | **Time trends** that would have happened anyway |
+| Treated *pre* + control *change* | **Difference-in-differences** | Only **non-parallel trends** |
+
+## The estimator and its bias
+
+$$
+\hat\delta = \big(E[Y\mid D=1,post] - E[Y\mid D=1,pre]\big) - \big(E[Y\mid D=0,post] - E[Y\mid D=0,pre]\big)
+$$
+Adding and subtracting $E[Y_0\mid D=1, post]$ gives
+$$
+\hat\delta = \underbrace{\text{ATT}}_{\text{what we want}} + \underbrace{\big(E[Y_{0,post} - Y_{0,pre}\mid D=1]\big) - \big(E[Y_{0,post} - Y_{0,pre}\mid D=0]\big)}_{\text{bias from non-parallel trends}}
+$$
+
+## Assumptions
+
+::: {.keybox title="Parallel trends"}
+$$
+E[\Delta Y_0 \mid D=1] = E[\Delta Y_0 \mid D=0] \qquad\text{equivalently}\qquad \Delta Y_0 \indep D, \qquad \Delta Y_0 = Y_{0,post} - Y_{0,pre}
+$$
+*Without* treatment, the treated group's outcome would have changed by the same amount as the control group's. The groups may differ in **levels**, but not in their **trends**.
+:::
+
+- **SUTVA / consistency**: well-defined treatment, no interference between groups.
+- **No anticipation**: the treated group does not react *before* treatment starts, so its *pre* outcomes are really $Y_0$.
+- As always, ask *why* these are credible: what do we know about the **assignment** process? About the **outcome** process? What role, if any, do **covariates** play?
+
+::: {.warnbox title="Parallel trends cannot be tested"}
+It is an assumption about a **counterfactual** trend in the post period. Parallel **pre-trends** (checked with an *event study*) are good practice and reassuring, but they are *not* the same thing and do not prove the assumption.
+:::
+
+## Estimation: two-way fixed effects (TWFE)
+
+The 2×2 DiD is the interaction coefficient in $E[Y] = \alpha + \gamma D + \lambda T + \delta (D \times T)$, where $T=1$ in the post period:
+
+| | *pre* ($T=0$) | *post* ($T=1$) | Change |
+|:--|:--:|:--:|:--:|
+| Control ($D=0$) | $\alpha$ | $\alpha + \lambda$ | $\lambda$ |
+| Treated ($D=1$) | $\alpha + \gamma$ | $\alpha + \gamma + \lambda + \delta$ | $\lambda + \delta$ |
+| **Difference** | $\gamma$ (group gap) | | $\boldsymbol{\delta}$ **= DiD** |
+
+::: {.warnbox title="Beyond the 2×2: not so fast!"}
+It is tempting to extend TWFE to many groups and periods. But it can give **misleading** answers when treatment **switches on and off** (non-absorbing), or when the effect is **heterogeneous** across units or over time, e.g. with staggered adoption. Prefer arguments based on the **design**, not on the regression model.
+:::
+
+::: {.morebox title="Going further"}
+Staggered adoption and heterogeneity-robust DiD estimators, synthetic control, matrix completion and synthetic diff-in-diff are listed in the lecture outline for further study. Tutorial: Card and Krueger (1994) data.
+:::

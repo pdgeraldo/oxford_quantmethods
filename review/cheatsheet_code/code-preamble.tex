@@ -1,0 +1,71 @@
+\usepackage{xcolor}
+\definecolor{oxblue}{HTML}{002147}
+\definecolor{oxteal}{HTML}{17A091}
+\definecolor{oxplum}{HTML}{692044}
+\definecolor{oxgrey}{HTML}{5A5A5A}
+\definecolor{oxlight}{HTML}{8A8A8A}
+\definecolor{codebg}{HTML}{F6F7F9}
+
+% Fonts: use Fira if installed, otherwise fall back to fonts that ship with TeX
+\usepackage{fontspec}
+\IfFontExistsTF{Fira Sans}
+  {\newfontfamily\headfont{Fira Sans}[UprightFont=* SemiBold, BoldFont=* Bold, Ligatures=TeX]}
+  {\newfontfamily\headfont{Latin Modern Sans}[Ligatures=TeX]}
+\IfFontExistsTF{Fira Mono}
+  {\setmonofont{Fira Mono}[Scale=0.84]}
+  {\IfFontExistsTF{DejaVu Sans Mono}{\setmonofont{DejaVu Sans Mono}[Scale=0.80]}{}}
+
+% Section headings: full-width Oxford-blue band
+\usepackage{titlesec}
+\usepackage{needspace}
+\newcommand{\sectionband}[1]{%
+  \colorbox{oxblue}{\parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+    \vspace{3pt}\color{white}\headfont\Large #1\vspace{3pt}}}}
+\titleformat{\section}[block]{}{}{0pt}{\sectionband}
+\titlespacing*{\section}{0pt}{0pt}{8pt}
+\titleformat{\subsection}{\needspace{9\baselineskip}\headfont\large\color{oxblue}}{}{0pt}{}[\vspace{-4pt}{\color{oxteal}\rule{\textwidth}{0.8pt}}]
+\titlespacing*{\subsection}{0pt}{8pt}{4pt}
+
+% Boxes
+\usepackage[most]{tcolorbox}
+\tcbset{boxbase/.style={enhanced, breakable, boxrule=0pt, leftrule=3pt, arc=1pt,
+  left=6pt, right=6pt, top=4pt, bottom=4pt, before skip=6pt, after skip=6pt,
+  fonttitle=\headfont\small, coltitle=black, attach title to upper={\par\smallskip}}}
+\newtcolorbox{defbox}[1]{boxbase, colback=oxblue!5, colframe=oxblue, title={\color{oxblue}#1}}
+\newtcolorbox{keybox}[1]{boxbase, colback=oxteal!8, colframe=oxteal, title={\color{oxteal!70!black}#1}}
+\newtcolorbox{warnbox}[1]{boxbase, colback=oxplum!6, colframe=oxplum, title={\color{oxplum}#1}}
+\newtcolorbox{morebox}[1]{boxbase, colback=black!3, colframe=oxlight, fontupper=\small, title={\color{oxgrey}#1}}
+
+% Code chunks: light grey panel with a thin rule
+\renewenvironment{Shaded}{\begin{tcolorbox}[enhanced, breakable, colback=codebg,
+  boxrule=0pt, toprule=0.6pt, bottomrule=0.6pt, colframe=oxblue!25, arc=0pt,
+  left=5pt, right=5pt, top=3pt, bottom=3pt, before skip=4pt, after skip=6pt]}{\end{tcolorbox}}
+
+% Tables and lists
+\usepackage{booktabs}
+\renewcommand{\arraystretch}{1.25}
+\usepackage{enumitem}
+\setlist{itemsep=1pt, topsep=3pt, parsep=0pt}
+\setlength{\parskip}{4pt}
+
+% Title block
+\makeatletter
+\renewcommand{\maketitle}{%
+  \begin{center}
+  {\headfont\huge\color{oxblue}\@title\par}
+  \vspace{2pt}
+  {\headfont\normalsize\color{oxteal}Quantitative Methods: Human Sciences \textbullet{} Tutorials 1\textendash 4\par}
+  \vspace{2pt}
+  {\small\color{oxgrey}\@author\ \textbullet\ Michaelmas 2026\par}
+  \end{center}\vspace{-4pt}}
+\makeatother
+
+% Footer
+\usepackage{fancyhdr}
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\footnotesize\color{oxgrey}Causal Inference Code Cheatsheet (R)}
+\fancyfoot[R]{\footnotesize\color{oxgrey}\thepage}
+\fancypagestyle{plain}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}%
+  \fancyfoot[L]{\footnotesize\color{oxgrey}Causal Inference Code Cheatsheet (R)}%
+  \fancyfoot[R]{\footnotesize\color{oxgrey}\thepage}}

@@ -1,0 +1,333 @@
+---
+title: "Causal Inference: Take-home practice assessment"
+subtitle: "Quantitative Methods: Human Sciences · MT26/HT27"
+author: "Candidate number: _______"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-depth: 2
+    number-sections: false
+    code-overflow: wrap
+    theme: cosmo
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Instructions
+
+**Read these instructions carefully before you start.**
+
+1. **Enter your candidate number** in the `setup` chunk below (replace `NA` with your number, e.g. `candidate_number <- 104527`). Your data are simulated from your candidate number, so every candidate has a slightly different dataset. The file will not render until you do this.
+2. **All the data are created inside this file.** You do not need to download or load anything, and you should **not** modify the `data` chunk. The datasets are ready for analysis: no data cleaning, reshaping or creation of new variables is needed.
+3. The exam has **four parts** (25 marks each, 100 in total). They follow the structure of the tutorials and of the *Code Cheatsheet*; every analysis can be done with the functions shown there.
+4. Write your code in the empty chunks marked `# Your code here`, and your written answers after each **Answer:**. Keep written answers concise. Marks reward correct code *and* correct, well-justified interpretation.
+5. Render the document regularly (**Render** button in RStudio) to check that it runs from top to bottom. Submit **both** the `.qmd` file and the rendered `.html` file.
+6. This is an open-book exam: you may use the lecture slides, tutorials, cheatsheets and R help files. You may not discuss the exam with anyone else.
+
+## Setup
+
+If any package is missing, the chunk below will tell you which one. Install it once **in the console** with `install.packages("name")` (not inside this document), then render again.
+
+```{r}
+#| label: setup
+candidate_number <- 1234   # <-- REPLACE NA WITH YOUR CANDIDATE NUMBER
+
+# Check that the required packages are installed
+packages <- c("tidyverse", "estimatr", "MatchIt", "WeightIt", "cobalt")
+missing  <- packages[!sapply(packages, requireNamespace, quietly = TRUE)]
+if (length(missing) > 0) {
+  stop("Please install these packages in the console: ",
+       paste0('install.packages(c("', paste(missing, collapse = '", "'), '"))'))
+}
+if (is.na(candidate_number)) stop("Please enter your candidate number in the setup chunk.")
+
+library(tidyverse)
+library(estimatr)
+library(MatchIt)
+library(WeightIt)
+library(cobalt)
+```
+
+```{r}
+#| label: data
+#| include: false
+# ------------------------------------------------------------------
+# DATA GENERATION: DO NOT MODIFY THIS CHUNK
+# You do not need to read or change this code to answer the questions.
+# ------------------------------------------------------------------
+set.seed(candidate_number)
+
+# Part 1: study-skills workshop (randomised experiment)
+n1 <- 600
+female      <- rbinom(n1, 1, 0.5)
+prior_score <- round(pmin(pmax(rnorm(n1, 60, 12), 0), 100))
+workshop    <- sample(rep(c(0, 1), each = n1 / 2))
+exam_score  <- round(15 + 0.6 * prior_score + 2 * female + 4 * workshop + rnorm(n1, 0, 8), 1)
+workshop_data <- tibble(id = 1:n1, female, prior_score, workshop, exam_score)
+
+# Part 2: volunteering and wellbeing (observational study)
+n2 <- 2000
+age            <- round(runif(n2, 18, 70))
+degree         <- rbinom(n2, 1, 0.35)
+income         <- round(exp(rnorm(n2, log(28), 0.45)), 1)
+wellbeing_2019 <- round(pmin(pmax(rnorm(n2, 50 + 5 * degree, 10), 0), 100), 1)
+p_vol <- plogis(-1.4 + 0.035 * (age - 44) + 0.9 * degree +
+                0.06 * (wellbeing_2019 - 52) + 0.01 * (income - 28))
+volunteer      <- rbinom(n2, 1, p_vol)
+wellbeing_2023 <- round(10 + 0.7 * wellbeing_2019 + 0.08 * age + 2 * degree + 0.05 * income +
+                        5 * volunteer + rnorm(n2, 0, 6), 1)
+volunteer_data <- tibble(id = 1:n2, age, degree, income, wellbeing_2019,
+                         volunteer, wellbeing_2023)
+
+# Part 3: invitations to a parenting programme (instrumental variables)
+n3 <- 3000
+parent_degree <- rbinom(n3, 1, 0.4)
+type <- character(n3)
+for (i in 1:n3) {
+  probs <- if (parent_degree[i] == 1) c(0.30, 0.45, 0.25) else c(0.55, 0.37, 0.08)
+  type[i] <- sample(c("never", "complier", "always"), 1, prob = probs)
+}
+invited  <- sample(rep(c(0, 1), each = n3 / 2))
+attended <- ifelse(type == "always", 1, ifelse(type == "never", 0, invited))
+reading  <- round(50 + 4 * parent_degree + 6 * (type == "always") - 2 * (type == "never") +
+                  6 * attended + rnorm(n3, 0, 7), 1)
+parenting_data <- tibble(id = 1:n3, parent_degree, invited, attended, reading)
+
+# Part 4: free school meals (difference-in-differences)
+n_s <- 200
+region_fsm    <- rep(c(0, 1), each = n_s / 2)
+school_effect <- rnorm(n_s, 0, 3)
+meals_data <- tibble(school = rep(1:n_s, times = 2),
+                     fsm_region = rep(region_fsm, times = 2),
+                     post = rep(c(0, 1), each = n_s))
+meals_data$attendance <- round(91 - 3 * meals_data$fsm_region + school_effect[meals_data$school] +
+                               1 * meals_data$post + 2.5 * meals_data$fsm_region * meals_data$post +
+                               rnorm(2 * n_s, 0, 1.5), 1)
+meals_data <- meals_data |> arrange(school, post)
+
+rm(list = setdiff(ls(), c("candidate_number", "workshop_data", "volunteer_data",
+                          "parenting_data", "meals_data")))
+```
+
+
+# Part 1 · A randomised experiment (25 marks)
+
+A university wants to know whether a **study-skills workshop** improves first-year exam performance. From a list of 600 students, exactly half were randomly selected to attend the workshop (*complete randomisation*); everyone attended as assigned. You have the following data:
+
+| Variable | Description |
+|:--|:----|
+| `id` | Student identifier |
+| `female` | 1 if the student is female, 0 otherwise |
+| `prior_score` | Score on an entry test taken **before** randomisation (0–100) |
+| `workshop` | 1 if randomly assigned to the workshop, 0 otherwise |
+| `exam_score` | End-of-year exam score (0–100) |
+
+```{r}
+head(workshop_data)
+```
+
+**1.1 (3 marks)** Using potential outcomes notation, write down the average treatment effect (ATE) of the workshop on exam scores. In one or two sentences, explain why random assignment allows us to estimate it with a simple comparison of means.
+
+**Answer:**
+
+**1.2 (5 marks)** Check whether the treatment and control groups are balanced on `female` and `prior_score`. Are the differences what you would expect under random assignment? If you find a small difference, does it mean the estimate in 1.3 is biased? Explain.
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**1.3 (6 marks)** Estimate the ATE (a) "by hand", as a difference in mean exam scores between the two groups, and (b) using `lm_robust()`. Interpret the estimate, its standard error and/or its 95% confidence interval in words.
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**1.4 (6 marks)** Re-estimate the effect adding `prior_score` and `female` as control variables. Compare the estimate and its standard error with 1.3. Explain why the control variables are *not* needed to remove bias in this design, but can still be useful. (Why might the estimate move a little when you add them?)
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**1.5 (5 marks)** Suppose that instead of randomising individual students, the university had randomly assigned the workshop to **whole tutorial groups** of 10 students. Explain how this would change the precision you would expect (i.e., more or less variance? shorter or wider confidence intervals?), and why. *No code is needed.*
+
+**Answer:**
+
+
+# Part 2 · Matching and weighting (25 marks)
+
+Using survey data from 2,000 adults, a researcher wants to estimate the effect of **regular volunteering** (between 2019 and 2023) on **wellbeing** in 2023, among those who volunteered. Volunteering was not randomly assigned: people chose whether to volunteer.
+
+| Variable | Description |
+|:--|:----|
+| `id` | Respondent identifier |
+| `age` | Age in years (in 2019) |
+| `degree` | 1 if the respondent has a university degree, 0 otherwise |
+| `income` | Annual income in 2019 (thousands of pounds) |
+| `wellbeing_2019` | Wellbeing score in 2019, before volunteering (0–100) |
+| `volunteer` | 1 if the respondent volunteered regularly between 2019 and 2023 |
+| `wellbeing_2023` | Wellbeing score in 2023 (0–100) |
+
+```{r}
+head(volunteer_data)
+```
+
+**2.1 (3 marks)** Estimate the naive difference in mean 2023 wellbeing between volunteers and non-volunteers with `lm_robust()`. Why should we not interpret this as the causal effect of volunteering? In which direction do you expect it to be biased, and why?
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**2.2 (4 marks)** The researcher will adjust for `age`, `degree`, `income` and `wellbeing_2019`. State the identification assumption required for the adjusted estimates to be causal, and the target estimand of the analyses below (the code in this part targets the ATT). Name **one** plausible confounder that is *not* in the data, and explain how it could bias the results.
+
+**Answer:**
+
+**2.3 (7 marks)** Use `matchit()` to perform 1:1 nearest-neighbour matching on the propensity score (estimated by logistic regression), targeting the ATT and adjusting for the four covariates. Then:
+
+(a) Assess covariate balance after matching (with `summary()` and a love plot). Is balance satisfactory?
+(b) Estimate the effect of volunteering in the matched sample, with standard errors clustered by matched pair. Interpret the result.
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**2.4 (7 marks)** Now use `weightit()` to estimate inverse propensity score weights (`method = "glm"`) targeting the ATT, with the same covariates. Then:
+
+(a) Assess balance after weighting with `bal.tab()`, and explain. Then look at the effective sample size of the control group. What does the effective sample size tell you? (Hint: if you don't know, check the documentation typing `??bal.tab` in the console)
+(b) Estimate the effect of volunteering using `glm_weightit()`, and interpret the result.
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**2.5 (4 marks)** Compare the naive, matching and weighting estimates. Which one do you find most credible, and why? Would any of these methods solve the problem you identified in 2.2?
+
+**Answer:**
+
+
+# Part 3 · Instrumental variables (25 marks)
+
+A local council wants to know whether attending a **parenting programme** improves children's **reading scores**. Out of 3,000 families, half were randomly selected to receive a personal **invitation** to the programme. Families could attend whether or not they were invited (e.g. after hearing about it from friends), and many invited families did not attend.
+
+| Variable | Description |
+|:--|:----|
+| `id` | Family identifier |
+| `parent_degree` | 1 if a parent has a university degree, 0 otherwise |
+| `invited` | 1 if the family was randomly selected to receive an invitation |
+| `attended` | 1 if the family attended the parenting programme |
+| `reading` | Child's reading score one year later |
+
+```{r}
+head(parenting_data)
+```
+
+**3.1 (4 marks)** Estimate, "by hand" (as differences in means), (a) the effect of the invitation on reading scores (the intent-to-treat effect, ITT), and (b) the effect of the invitation on attendance (the first stage). Interpret both numbers.
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**3.2 (5 marks)** Compute the Wald ("ratio") estimator from your results in 3.1, and show that `iv_robust()` gives the same estimate. Interpret the estimate: what is the estimand, and **for whom** is it the effect? What share of families are compliers?
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**3.3 (4 marks)** Estimate the naive regression of `reading` on `attended` with `lm_robust()`. Compare it with the IV estimate, and explain why it is likely to be biased and in which direction.
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**3.4 (4 marks)** Re-estimate the IV model controlling for `parent_degree`, and report the first-stage F-statistic (use `diagnostics = TRUE`). Does controlling for `parent_degree` change the estimate much? Why would you expect that here? Is the instrument weak?
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**3.5 (8 marks)** Discuss the four IV assumptions (relevance, independence of the instrument, exclusion restriction, monotonicity) **in the context of this study**. For each, say whether it can be checked with the data, and whether you find it plausible. Give one concrete way in which the exclusion restriction could be violated.
+
+**Answer:**
+
+
+# Part 4 · Difference-in-differences (25 marks)
+
+In September of a given year, one region (`fsm_region = 1`) introduced **free school meals** for all primary-school pupils; a neighbouring region (`fsm_region = 0`) did not. You have the average attendance rate (%) of 200 primary schools (100 in each region), measured in the school year **before** (`post = 0`) and the school year **after** (`post = 1`) the policy started. The data are already in long format: one row per school and year.
+
+| Variable | Description |
+|:--|:----|
+| `school` | School identifier |
+| `fsm_region` | 1 if the school is in the region that introduced free school meals |
+| `post` | 1 for the school year after the policy started, 0 for the year before |
+| `attendance` | Average attendance rate of the school in that year (%) |
+
+```{r}
+head(meals_data)
+```
+
+**4.1 (3 marks)** Using potential outcomes notation, write down the causal effect of interest (the ATT in the post-policy year). Which part of it is not observed?
+
+**Answer:**
+
+**4.2 (6 marks)** Compute the four group means (region × year) and the difference-in-differences estimate "by hand". Also report (a) the difference between regions *after* the policy and (b) the before–after change in the free-school-meals region. Explain what could bias each of these two simpler comparisons, and how DiD addresses it.
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**4.3 (5 marks)** Estimate the DiD with a regression including the interaction `fsm_region * post`, with standard errors clustered by school. Interpret **each** of the coefficients.
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**4.4 (5 marks)** Estimate the two-way fixed effects (TWFE) version, with fixed effects for school and year and a single treatment indicator. (*Hint*: the treatment indicator is the product `fsm_region * post`; you can use `I(fsm_region * post)` directly in the formula, so no new variable is needed.) Compare it with 4.3. Why are they the same here?
+
+```{r}
+# Your code here
+
+```
+
+**Answer:**
+
+**4.5 (6 marks)** State the parallel trends assumption in the context of this study. Can it be tested with these data? What additional data would help you assess it? Describe one realistic scenario that would violate it, and the direction of the resulting bias.
+
+**Answer:**

@@ -1,0 +1,477 @@
+---
+title: "Causal Inference Code Cheatsheet (R)"
+author: "Pablo Geraldo Bastías"
+format:
+  pdf:
+    pdf-engine: xelatex
+    documentclass: article
+    papersize: a4
+    fontsize: 10pt
+    geometry:
+      - top=1.6cm
+      - bottom=1.8cm
+      - left=1.8cm
+      - right=1.8cm
+    number-sections: false
+    toc: false
+    colorlinks: true
+    linkcolor: oxblue
+    urlcolor: oxteal
+    highlight-style: github
+    include-in-header: code-preamble.tex
+    fig-width: 5.5
+    fig-height: 2.8
+    fig-align: center
+    fig-pos: "H"
+execute:
+  echo: true
+  warning: false
+  message: false
+knitr:
+  opts_chunk:
+    comment: "#>"
+    collapse: true
+    R.options:
+      width: 92
+      digits: 4
+filters:
+  - boxes.lua
+---
+
+```{=latex}
+\begin{center}
+\small\color{oxgrey}
+Companion to the concepts cheatsheet. Boxes: \textcolor{oxblue}{\textbf{blue}} what the code does,
+\textcolor{oxteal}{\textbf{teal}} what to look at in the output, \textcolor{oxplum}{\textbf{plum}} common mistakes,
+\textcolor{oxgrey}{\textbf{grey}} going further.
+Lines starting with \texttt{\#>} are the output R produced when this sheet was compiled.
+\end{center}
+```
+
+# Getting started
+
+## Packages and data
+
+```{r}
+#| eval: false
+# Run once, to install the packages we use in the tutorials
+install.packages(c("tidyverse", "estimatr", "MatchIt", "WeightIt",
+                   "cobalt", "causalsens", "AER"))
+```
+
+```{r}
+library(tidyverse)   # data manipulation (dplyr, tidyr) and plots (ggplot2)
+library(estimatr)    # lm_robust() and iv_robust(): regressions with robust SEs
+```
+
+Keep the data files (`ARJ2001.txt`, `card_krueger.Rdata`) in the **same folder** as your `.qmd` file, or open the folder as an RStudio project. This sheet runs all its code when you render it, so it needs them too.
+
+## The tidyverse in one table
+
+The **pipe** `|>` passes the result on the left as the first input of the function on the right. Read it as "and then".
+
+| Verb | What it does | Example |
+|:--|:----|:----|
+| `mutate()` | Create or change a column | `mutate(y = d * y1 + (1 - d) * y0)` |
+| `filter()` | Keep rows that meet a condition | `filter(state == "nj")` |
+| `select()` | Keep some columns | `select(id, d, y)` |
+| `group_by()` + `summarise()` | One summary row per group | `group_by(d)`, then `summarise(mean_y = mean(y))` |
+| `count()` | Count rows in each group | `count(d)` |
+| `pivot_longer()` | Turn wide data (one column per period) into long data | see the diff-in-diff section |
+| `if_else()` | Vectorised "if this, then that, else that" | `if_else(state == "nj", 1, 0)` |
+
+## Regression with robust standard errors
+
+```{r}
+#| eval: false
+lm_robust(y ~ d, data = df)                       # robust (HC2) standard errors
+lm_robust(y ~ d, data = df, clusters = cluster)   # clustered standard errors
+lm_robust(y ~ d, data = df, weights = w)          # weighted regression
+```
+
+The output gives the estimate, standard error, p-value and a 95% confidence interval for each coefficient. With a binary treatment `d`, the coefficient on `d` is the **difference in means**.
+
+\newpage
+
+# Tutorial 1 · Experiments and Random Assignment
+
+## Simulate potential outcomes
+
+In a simulation we can see *both* potential outcomes, so we know the true effect. With real data we never do.
+
+```{r}
+set.seed(1492)   # makes the random numbers reproducible
+n <- 1000
+
+df <- tibble(
+  id = 1:n,
+  y0 = rnorm(n, mean = 10, sd = 2),   # outcome under control
+  y1 = y0 + 1.5 + rnorm(n)            # outcome under treatment: effect of 1.5 on average
+)
+```
+
+## Simple random assignment
+
+```{r}
+# (a) Coin flip: each unit treated with probability 0.5
+#     (the number of treated units varies a little)
+df <- df |> mutate(d = rbinom(n(), size = 1, prob = 0.5))
+
+# (b) Complete randomisation: exactly half treated
+df <- df |> mutate(d = sample(rep(c(0, 1), length.out = n())))
+df |> count(d)
+```
+
+::: {.defbox title="Switching equation"}
+We only observe the potential outcome that matches the assigned treatment: $Y = D\,Y_1 + (1-D)\,Y_0$.
+:::
+
+```{r}
+df <- df |> mutate(y = d * y1 + (1 - d) * y0)
+
+df |> summarise(ate = mean(y1 - y0))   # true ATE: only possible in a simulation
+```
+
+## Estimate the ATE: difference in means
+
+```{r}
+# By hand: mean outcome in each group, then subtract
+df |> group_by(d) |> summarise(mean_y = mean(y))
+
+df |> summarise(diff_means = mean(y[d == 1]) - mean(y[d == 0]))
+
+# Same number with a regression, plus a standard error
+lm_robust(y ~ d, data = df)
+```
+
+```{r}
+#| include: false
+fit_exp <- lm_robust(y ~ d, data = df)
+true_ate <- mean(df$y1 - df$y0)
+```
+
+::: {.keybox title="What to look at"}
+The coefficient on `d` (`r round(coef(fit_exp)["d"], 2)`) is close to the true ATE (`r round(true_ate, 2)`), and its 95% confidence interval (`r round(fit_exp$conf.low["d"], 2)` to `r round(fit_exp$conf.high["d"], 2)`) contains it. Re-run the assignment with a different seed: each estimate differs, but on average they hit the truth (**unbiasedness**).
+:::
+
+## Check balance
+
+Randomisation should balance pre-treatment characteristics *on average*. Compare covariate means across groups:
+
+```{r}
+df <- df |> mutate(x = if_else(y0 + rnorm(n()) > 10, 1, 0))   # a pre-treatment covariate
+df |> group_by(d) |> summarise(mean_x = mean(x))
+```
+
+## Block and cluster randomisation
+
+```{r}
+# Block: randomise separately within each value of x (half treated in each block)
+df <- df |>
+  group_by(x) |>
+  mutate(d_block = sample(rep(c(0, 1), length.out = n()))) |>
+  ungroup()
+df |> count(x, d_block)
+```
+
+```{r}
+# Cluster: randomise whole groups (e.g. 50 classrooms of 20 students)
+df <- df |> mutate(cluster = sample(rep(1:50, each = 20)))
+treated_clusters <- sample(1:50, size = 25)
+df <- df |>
+  mutate(d_clus = if_else(cluster %in% treated_clusters, 1, 0),
+         y_clus = d_clus * y1 + (1 - d_clus) * y0)
+
+lm_robust(y_clus ~ d_clus, data = df, clusters = cluster)   # cluster the SEs!
+```
+
+::: {.warnbox title="Common mistakes"}
+- Forgetting `set.seed()`: your results change every time you render.
+- Using `mean(y1 - y0)` on real data: we never observe both potential outcomes.
+- Ignoring the design in the analysis: with **cluster** randomisation, use `clusters =`; with **blocks**, estimate within blocks (or add block indicators).
+:::
+
+::: {.morebox title="Going further (tutorial extension)"}
+**Randomisation inference**: under the sharp null (no effect for anyone), shuffle `d` many times with `sample(d)`, recompute the difference in means each time, and see how often you get a value as large as the one you observed (that share is the p-value).
+:::
+
+\newpage
+
+# Tutorial 2 · Matching and Weighting
+
+We use the **LaLonde** data: the effect of a job-training programme (`treat`) on 1978 earnings (`re78`). The *experimental* sample tells us the right answer. The *observational* sample swaps the experimental controls for survey respondents (PSID), who are very different.
+
+```{r}
+library(MatchIt)    # matching
+library(WeightIt)   # weighting
+library(cobalt)     # balance tables and love plots
+
+data(lalonde.exp,  package = "causalsens")   # experimental benchmark
+data(lalonde.psid, package = "causalsens")   # observational data
+
+lm_robust(re78 ~ treat, data = lalonde.exp)    # benchmark (experiment)
+lm_robust(re78 ~ treat, data = lalonde.psid)   # naive comparison (observational)
+```
+
+::: {.defbox title="The plan"}
+Assume **unconfoundedness given the covariates** (Lecture 3). Then (1) make treated and controls comparable on those covariates, (2) **check balance**, and only then (3) compare outcomes. All the code below targets the **ATT**.
+:::
+
+```{r}
+# Treatment model: treatment ~ covariates we adjust for
+f <- treat ~ age + education + black + hispanic + married + nodegree + re74 + re75
+```
+
+## Matching with MatchIt
+
+```{r}
+set.seed(1234)
+m_out <- matchit(f, data = lalonde.psid,
+                 method   = "nearest",   # 1:1 nearest-neighbour matching
+                 distance = "glm",       # on the propensity score (logistic regression)
+                 estimand = "ATT")
+
+summary(m_out, un = FALSE, pair.dist = FALSE)   # balance after matching (un = TRUE adds "before")
+```
+
+```{r}
+#| fig-height: 3
+#| out-width: 72%
+love.plot(m_out, thresholds = c(m = 0.1), abs = TRUE, binary = "std")   # before vs after
+```
+
+```{r}
+m_data <- match.data(m_out)   # matched sample, with columns weights and subclass (pair)
+
+lm_robust(re78 ~ treat, data = m_data,
+          weights = weights, clusters = subclass)   # SEs clustered by matched pair
+```
+
+```{r}
+#| include: false
+smd <- summary(m_out)$sum.matched[, "Std. Mean Diff."]
+```
+
+::: {.keybox title="What to look at: balance first!"}
+In `summary(m_out)`, look at **Std. Mean Diff.** in the *matched* data: values close to 0 (say, below 0.1 in absolute value) mean good balance. Here simple 1:1 matching leaves large imbalances (age: `r round(smd["age"], 2)`, married: `r round(smd["married"], 2)`), so we should **not** trust this estimate. Try other options (e.g. `method = "full"`, more covariates, or a caliper) and check balance again.
+:::
+
+## Weighting with WeightIt
+
+```{r}
+w_out <- weightit(f, data = lalonde.psid,
+                  method   = "glm",   # inverse propensity score weights
+                  estimand = "ATT")
+
+bal.tab(w_out, thresholds = c(m = 0.1), un = TRUE)   # balance before and after weighting
+```
+
+```{r}
+#| fig-height: 3
+#| out-width: 72%
+love.plot(w_out, thresholds = c(m = 0.1), abs = TRUE, binary = "std")
+```
+
+```{r}
+# Weighted difference in means (SEs account for estimating the weights)
+fit_w <- glm_weightit(re78 ~ treat, data = lalonde.psid, weightit = w_out)
+summary(fit_w)
+```
+
+```{r}
+#| include: false
+ess <- summary(w_out)$effective.sample.size
+```
+
+::: {.keybox title="What to look at"}
+`bal.tab()`: the **Diff.Adj** column should be close to 0 for every covariate. **Effective sample sizes**: the `r format(round(ess["Unweighted", "Control"]), big.mark = ",")` controls count as only about `r round(ess["Weighted", "Control"])`, because a few controls carry very large weights. That makes estimates noisy (R also warns you about "extreme weights"; check them with `summary(w_out)`).
+:::
+
+```{r}
+# Entropy balancing: find weights that make covariate means match exactly
+w_eb <- weightit(f, data = lalonde.psid, method = "ebal", estimand = "ATT")
+fit_eb <- glm_weightit(re78 ~ treat, data = lalonde.psid, weightit = w_eb)
+summary(fit_eb)
+```
+
+::: {.warnbox title="Common mistakes"}
+- Looking at the outcome before checking balance. Design first, outcome last.
+- Treating matching or weighting as a cure for unobserved confounding: both assume unconfoundedness given the covariates.
+- Adjusting for variables measured *after* treatment (e.g. `re78` itself, or anything it affects).
+:::
+
+::: {.morebox title="Going further (tutorial extension)"}
+Plot the propensity scores by group to check **overlap**: `plot(m_out, type = "jitter", interactive = FALSE)`. Combine weighting with an outcome model: `glm_weightit(re78 ~ treat * (age + education + ...), ...)`, then average the effect over the treated with `marginaleffects::avg_comparisons()`.
+:::
+
+\newpage
+
+# Tutorial 3 · Instrumental Variables
+
+## The Wald estimator with a binary instrument
+
+A small simulation of the "reminders" example: random reminders `z` encourage attendance `d`, which affects productivity `y`. We know the true effect is 5.
+
+```{r}
+set.seed(2026)
+n <- 10000
+sim <- tibble(
+  type = sample(c("never", "complier", "always"), n, replace = TRUE,
+                prob = c(0.3, 0.5, 0.2)),
+  z = rbinom(n, 1, 0.5),                                   # random reminder
+  d = case_when(type == "always" ~ 1, type == "never" ~ 0,
+                type == "complier" ~ z),                    # attendance
+  y = 50 + 10 * (type == "always") + 5 * d + rnorm(n, sd = 2)   # always-takers differ!
+)
+```
+
+```{r}
+itt         <- mean(sim$y[sim$z == 1]) - mean(sim$y[sim$z == 0])   # effect of z on y
+first_stage <- mean(sim$d[sim$z == 1]) - mean(sim$d[sim$z == 0])   # effect of z on d
+itt / first_stage                                                   # Wald estimator (LATE)
+
+iv_robust(y ~ d | z, data = sim)   # 2SLS: exactly the same estimate, with a SE
+lm_robust(y ~ d, data = sim)       # naive regression is confounded
+```
+
+::: {.defbox title="Reading the formula"}
+`iv_robust(outcome ~ treatment | instrument)`. Everything to the **left** of `|` is the outcome model. Everything to the **right** is the list of instruments (plus any control variables, which must appear on *both* sides).
+:::
+
+## 2SLS with real data: Acemoglu, Johnson and Robinson (2001)
+
+Does the quality of institutions (`avexpr`) affect GDP per capita (`logpgp95`)? The instrument is the mortality of European settlers (`logem4`).
+
+```{r}
+arj <- read_csv("ARJ2001.txt", show_col_types = FALSE)
+
+first   <- lm(avexpr ~ logem4, data = arj)     # first stage
+reduced <- lm(logpgp95 ~ logem4, data = arj)   # reduced form (ITT)
+coef(first)["logem4"]
+coef(reduced)["logem4"]
+
+# Wald estimator with a continuous instrument: ratio of the two slopes
+coef(reduced)["logem4"] / coef(first)["logem4"]
+```
+
+```{r}
+# 2SLS by hand: regress the outcome on the *predicted* treatment
+arj <- arj |> mutate(avexpr_hat = fitted(first))
+coef(lm(logpgp95 ~ avexpr_hat, data = arj))   # same estimate, but its SEs would be wrong!
+```
+
+```{r}
+# 2SLS in one step, with correct SEs and the first-stage F-statistic
+iv1 <- iv_robust(logpgp95 ~ avexpr | logem4, data = arj, diagnostics = TRUE)
+summary(iv1)
+```
+
+```{r}
+# Adding a control variable: it goes on both sides of |
+iv_robust(logpgp95 ~ avexpr + lat_abst | logem4 + lat_abst, data = arj)
+```
+
+::: {.keybox title="What to look at"}
+Three numbers tell the story: the **first stage** (does the instrument move the treatment?), the **reduced form** (does it move the outcome?), and their ratio, the **IV estimate** (`r round(coef(iv1)["avexpr"], 3)`). In `summary(..., diagnostics = TRUE)`, the **weak instruments** test is the first-stage F-statistic (here `r round(iv1$diagnostic_first_stage_fstatistic["value"], 1)`): the larger, the better.
+:::
+
+::: {.warnbox title="Common mistakes"}
+- Running the two stages by hand and reporting the second-stage standard errors: they are wrong. Use `iv_robust()` or `AER::ivreg()`.
+- Putting a control variable only on the left of `|`. Controls must be on both sides.
+- Believing the code checks the assumptions. Exclusion and independence must be **argued**, not estimated.
+:::
+
+::: {.morebox title="Going further"}
+`AER::ivreg(logpgp95 ~ avexpr | logem4, data = arj)` gives the same estimate (use `summary(..., diagnostics = TRUE)`). "Partialling out": residualise the outcome, treatment and instrument on `lat_abst`, then run 2SLS on the residuals; you get the same coefficient.
+:::
+
+\newpage
+
+# Tutorial 4 · Difference-in-Differences
+
+Card and Krueger (1994): did raising the minimum wage in New Jersey (`nj`) in 1992 reduce fast-food employment, compared with Pennsylvania (`pa`)? The data have one row per restaurant, with employment before (`emp_pre`) and after (`emp_post`).
+
+```{r}
+load("card_krueger.Rdata")             # creates a data frame called d
+ck <- d |> mutate(id = row_number())   # restaurant identifier
+```
+
+## DiD "by hand": four means
+
+```{r}
+means <- ck |>
+  group_by(state) |>
+  summarise(pre  = mean(emp_pre,  na.rm = TRUE),
+            post = mean(emp_post, na.rm = TRUE))
+means
+
+nj <- means |> filter(state == "nj")
+pa <- means |> filter(state == "pa")
+(nj$post - nj$pre) - (pa$post - pa$pre)   # change in NJ minus change in PA
+```
+
+::: {.keybox title="What to look at"}
+NJ employment went *up* by `r round(nj$post - nj$pre, 1)`, while PA's went *down* by `r round(pa$pre - pa$post, 1)`. If PA shows how NJ would have changed without the policy (**parallel trends**), the minimum wage increase raised employment by about `r round((nj$post - nj$pre) - (pa$post - pa$pre), 2)` full-time equivalent workers per restaurant.
+:::
+
+## Reshape to long format
+
+Regressions need one row per restaurant **and period**:
+
+```{r}
+ck_long <- ck |>
+  pivot_longer(cols = c(emp_pre, emp_post),
+               names_to = "period", values_to = "employment") |>
+  mutate(post = if_else(period == "emp_post", 1, 0),   # 1 = November 1992
+         nj   = if_else(state == "nj", 1, 0))          # 1 = treated state
+
+ck_long |> select(id, state, nj, post, employment) |> head(4)
+```
+
+## DiD as a regression
+
+```{r}
+did <- lm_robust(employment ~ nj * post, data = ck_long, clusters = id)
+did
+```
+
+The intercept is PA before the policy; `nj` is the gap between NJ and PA before the policy; `post` is the change over time in PA (the common trend); **`nj:post` is the DiD estimate**.
+
+## Two-way fixed effects (TWFE)
+
+Replace the group and period dummies with a fixed effect for every **restaurant** and every **period**, and keep a single "treated" indicator (NJ *and* after the policy):
+
+```{r}
+ck_long <- ck_long |> mutate(treated = nj * post)
+
+twfe <- lm_robust(employment ~ treated, data = ck_long,
+                  fixed_effects = ~ id + post, clusters = id)
+twfe
+```
+
+::: {.keybox title="Same answer, three ways"}
+With two groups and two periods, the four means, the interaction `nj:post` (`r round(coef(did)["nj:post"], 2)`) and the TWFE coefficient (`r round(coef(twfe)["treated"], 2)`) agree. (TWFE uses only restaurants observed in *both* periods, so its standard error differs slightly.)
+:::
+
+## Plot the trends
+
+```{r}
+#| fig-height: 2.6
+#| fig-width: 4.5
+#| out-width: 55%
+ck_long |>
+  group_by(state, post) |>
+  summarise(employment = mean(employment, na.rm = TRUE), .groups = "drop") |>
+  ggplot(aes(x = post, y = employment, colour = state)) +
+  geom_point() + geom_line() +
+  scale_x_continuous(breaks = c(0, 1), labels = c("Feb 1992", "Nov 1992")) +
+  labs(x = NULL, y = "Mean FTE employment") +
+  theme_bw()
+```
+
+::: {.warnbox title="Common mistakes"}
+- Reading the `nj` or `post` coefficient as the effect: the DiD is the **interaction** (`nj:post`), or `treated` in TWFE.
+- Not clustering standard errors by unit, although each restaurant appears twice.
+- Thinking parallel pre-trends *prove* parallel trends. With only two periods we cannot even check them.
+- Using TWFE with many periods and staggered adoption without care (see Lecture 5).
+:::
